@@ -10,7 +10,7 @@ function getAdmin() {
     const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
 
     if (!raw) {
-      throw new Error("Firebase service account environment variable is missing");
+      throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON is missing");
     }
 
     const serviceAccount = JSON.parse(raw);
@@ -28,25 +28,40 @@ function getAdmin() {
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method not allowed" });
+    return res.status(405).json({
+      error: "Method not allowed"
+    });
   }
 
+  let auth;
+  let db;
   let employeeUid = null;
+  let profileCreated = false;
+  let stage = "initializing Firebase Admin";
 
   try {
-    const { auth, db } = getAdmin();
+    ({ auth, db } = getAdmin());
 
-    const token = req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    stage = "verifying manager token";
+
+    const token = req.headers.authorization
+      ?.match(/^Bearer\s+(.+)$/i)?.[1];
 
     if (!token) {
-      return res.status(401).json({ error: "Authentication required" });
+      return res.status(401).json({
+        error: "Authentication required"
+      });
     }
 
     const manager = await auth.verifyIdToken(token);
 
     if (manager.uid !== MANAGER_UID) {
-      return res.status(403).json({ error: "Manager access required" });
+      return res.status(403).json({
+        error: "Manager access required"
+      });
     }
+
+    stage = "validating employee details";
 
     const { name, email } = req.body || {};
 
@@ -64,6 +79,22 @@ export default async function handler(req, res) {
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
 
+    stage = "checking existing employee";
+
+    try {
+      await auth.getUserByEmail(cleanEmail);
+
+      return res.status(409).json({
+        error: "An account already exists for this email"
+      });
+    } catch (error) {
+      if (error.code !== "auth/user-not-found") {
+        throw error;
+      }
+    }
+
+    stage = "creating Firebase Auth account";
+
     const employee = await auth.createUser({
       email: cleanEmail,
       displayName: cleanName,
@@ -73,8 +104,10 @@ export default async function handler(req, res) {
 
     employeeUid = employee.uid;
 
-    await db.collection("users").doc(employee.uid).set({
-      uid: employee.uid,
+    stage = "creating Firestore employee profile";
+
+    await db.collection("users").doc(employeeUid).set({
+      uid: employeeUid,
       name: cleanName,
       email: cleanEmail,
       role: "employee",
@@ -84,17 +117,25 @@ export default async function handler(req, res) {
       createdBy: manager.uid
     });
 
+    profileCreated = true;
+
+    stage = "generating password setup link";
+
     const resetLink = await auth.generatePasswordResetLink(cleanEmail);
 
     return res.status(201).json({
       success: true,
-      uid: employee.uid,
+      uid: employeeUid,
       resetLink,
       message: "Employee account created successfully"
     });
 
   } catch (error) {
-    console.error("Employee creation error:", error.code || error.message);
+    console.error("EMPLOYEE CREATION FAILED:", {
+      stage,
+      code: error.code || "unknown",
+      message: error.message || "No error message"
+    });
 
     if (error.code === "auth/email-already-exists") {
       return res.status(409).json({
@@ -102,14 +143,22 @@ export default async function handler(req, res) {
       });
     }
 
-    if (employeeUid) {
-      console.error(
-        "Employee account may already exist. Check Firebase Authentication and Firestore before retrying."
-      );
+    // Roll back a newly created account if profile creation failed.
+    // Do not delete an account if its Firestore profile was created.
+    if (employeeUid && !profileCreated && auth) {
+      try {
+        await auth.deleteUser(employeeUid);
+      } catch (rollbackError) {
+        console.error("EMPLOYEE ROLLBACK FAILED:", {
+          code: rollbackError.code || "unknown"
+        });
+      }
     }
 
     return res.status(500).json({
-      error: "Unable to create employee account. Check server logs."
+      error: "Employee creation failed",
+      stage,
+      code: error.code || "unknown"
     });
   }
 }
