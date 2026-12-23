@@ -13,10 +13,8 @@ function getAdmin() {
       throw new Error("Firebase service account environment variable is missing");
     }
 
-    const serviceAccount = JSON.parse(raw);
-
     initializeApp({
-      credential: cert(serviceAccount)
+      credential: cert(JSON.parse(raw))
     });
   }
 
@@ -32,9 +30,12 @@ export default async function handler(req, res) {
   }
 
   let employeeUid = null;
+  let stage = "initializing Firebase Admin";
 
   try {
     const { auth, db } = getAdmin();
+
+    stage = "verifying manager token";
 
     const token = req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
 
@@ -64,6 +65,8 @@ export default async function handler(req, res) {
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
 
+    stage = "creating Firebase Auth user";
+
     const employee = await auth.createUser({
       email: cleanEmail,
       displayName: cleanName,
@@ -72,6 +75,8 @@ export default async function handler(req, res) {
     });
 
     employeeUid = employee.uid;
+
+    stage = "writing Firestore profile";
 
     await db.collection("users").doc(employee.uid).set({
       uid: employee.uid,
@@ -84,6 +89,8 @@ export default async function handler(req, res) {
       createdBy: manager.uid
     });
 
+    stage = "generating password reset link";
+
     const resetLink = await auth.generatePasswordResetLink(cleanEmail);
 
     return res.status(201).json({
@@ -94,7 +101,11 @@ export default async function handler(req, res) {
     });
 
   } catch (error) {
-    console.error("Employee creation error:", error.code || error.message);
+    console.error("EMPLOYEE CREATION FAILED:", {
+      stage,
+      code: error.code || "unknown",
+      message: error.message || "No error message"
+    });
 
     if (error.code === "auth/email-already-exists") {
       return res.status(409).json({
@@ -102,14 +113,8 @@ export default async function handler(req, res) {
       });
     }
 
-    if (employeeUid) {
-      console.error(
-        "Employee account may already exist. Check Firebase Authentication and Firestore before retrying."
-      );
-    }
-
     return res.status(500).json({
-      error: "Unable to create employee account. Check server logs."
+      error: "Unable to create employee account"
     });
   }
 }
