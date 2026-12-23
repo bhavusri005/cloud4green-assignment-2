@@ -1,83 +1,104 @@
+
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{uid} {
-      allow get: if request.auth != null
-        && (request.auth.uid == uid ||
-            request.auth.uid == "8LTxuDl8S4gQ3uJNE9R0GQGRF1e2");
 
-      allow list: if request.auth != null
-        && request.auth.uid =rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
     function signedIn() {
       return request.auth != null;
     }
-    function isManager() {
-      return signedIn() && request.auth.uid == "8LTxuDl8S4gQ3uJNE9R0GQGRF1e2";
+
+    function manager() {
+      return signedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "manager";
     }
+
     function owns(uid) {
       return signedIn() && request.auth.uid == uid;
     }
 
+    // USER PROFILES
     match /users/{uid} {
-      allow read: if signedIn();
-      allow create, update: if isManager() || owns(uid);
-      allow delete: if isManager();
+      allow get: if owns(uid) || manager();
+      allow list: if manager();
+
+      allow create, delete: if manager();
+
+      allow update: if manager() ||
+        (owns(uid) &&
+         request.resource.data.role == resource.data.role &&
+         request.resource.data.email == resource.data.email &&
+         request.resource.data.uid == resource.data.uid);
     }
 
+    // EMPLOYEE REPORTS
     match /reports/{reportId} {
-      allow read: if isManager() || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isManager() || (signedIn() && request.resource.data.uid == request.auth.uid);
-      allow update: if isManager() || (signedIn() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid);
-      allow delete: if isManager() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow read: if manager() ||
+        (signedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if signedIn() &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.status == "pending";
+
+      allow update: if manager();
+
+      allow delete: if manager() ||
+        (signedIn() && resource.data.uid == request.auth.uid);
     }
 
-    match /reportFiles/{fileId} {
-      function reportOwner() {
-        return signedIn() && exists(/databases/$(database)/documents/reports/$(resource.data.reportId))
-          && get(/databases/$(database)/documents/reports/$(resource.data.reportId)).data.uid == request.auth.uid;
-      }
-      allow read: if isManager() || reportOwner();
-      allow create, update: if isManager() || (signedIn() && exists(/databases/$(database)/documents/reports/$(request.resource.data.reportId))
-        && get(/databases/$(database)/documents/reports/$(request.resource.data.reportId)).data.uid == request.auth.uid);
-      allow delete: if isManager() || reportOwner();
-    }
-
+    // ATTENDANCE
     match /attendance/{recordId} {
-      allow read: if isManager() || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isManager() || (signedIn() && request.resource.data.uid == request.auth.uid);
-      allow update, delete: if isManager() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow read: if manager() ||
+        (signedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if manager() ||
+        (signedIn() && request.resource.data.uid == request.auth.uid);
+
+      allow update: if manager() ||
+        (signedIn() &&
+         resource.data.uid == request.auth.uid &&
+         request.resource.data.uid == resource.data.uid);
+
+      allow delete: if manager() ||
+        (signedIn() && resource.data.uid == request.auth.uid);
     }
 
+    // EMPLOYEE ACTIVITY
     match /activity/{activityId} {
-      allow read, create: if signedIn();
-      allow update, delete: if isManager();
+      allow read: if manager() ||
+        (signedIn() && resource.data.uid == request.auth.uid);
+
+      allow create: if signedIn() &&
+        request.resource.data.uid == request.auth.uid;
+
+      allow update, delete: if manager() ||
+        (signedIn() && resource.data.uid == request.auth.uid);
     }
 
+    // EVENTS
     match /events/{eventId} {
-      allow read, create, update, delete: if signedIn();
+      allow read: if signedIn();
+      allow create, update, delete: if manager();
     }
+
+    // PROJECTS
     match /projects/{projectId} {
-      allow read, create, update, delete: if signedIn();
+      allow read: if signedIn();
+      allow create, update, delete: if manager();
     }
+
+    // NOTIFICATIONS
     match /notifications/{notificationId} {
-      allow read, create, update, delete: if signedIn();
-    }
+      allow read: if signedIn();
 
-    match /{document=**} {
-      allow read, write: if false;
-    }
-  }
-}
- "8LTxuDl8S4gQ3uJNE9R0GQGRF1e2";
+      allow create: if manager() ||
+        (signedIn() && request.resource.data.uid == request.auth.uid);
 
-      allow create, update, delete: if false;
-    }
+      allow update: if manager() ||
+        (signedIn() && resource.data.uid == request.auth.uid);
 
-    match /{document=**} {
-      allow read, write: if false;
+      allow delete: if manager() ||
+        (signedIn() && resource.data.uid == request.auth.uid);
     }
   }
 }
