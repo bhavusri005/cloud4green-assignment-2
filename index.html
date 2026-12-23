@@ -82,6 +82,7 @@ input,textarea{width:100%;background:var(--inp);border:1px solid var(--bd);borde
 <script>
 const TARGET=20,MAX=50;
 let cloudAuth,cloudStore,cloudReady=false,cloudUnsubs=[],cloudCache={};
+let employeeCreating = false;
 const today=()=>new Date().toISOString().slice(0,10);
 const nowT=()=>new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
 let db={users:[],reports:[],att:[],act:[],events:[],projects:[],notifications:[]},me=null,view="dash",mode="login",role="manager",err="",toastT=0,rmId="",calMonth=new Date().getMonth(),calYear=new Date().getFullYear(),calDate=today();
@@ -297,7 +298,96 @@ async function save(){
 
 async function go(){const email=$('e').value.trim().toLowerCase(),password=$('p')?.value||'';if(!email||!password){err='Enter your email and password.';return app()}try{const credential=await cloudAuth.signInWithEmailAndPassword(email,password),snap=await cloudStore.collection('users').doc(credential.user.uid).get();if(!snap.exists){await cloudAuth.signOut();err='Your account profile was not found. Ask the manager to create your employee account.';return app()}const profile=snap.data();if((role==='manager'&&profile.role!=='manager')||(role==='employee'&&profile.role!=='employee')){await cloudAuth.signOut();err='This account does not have access to the selected portal.';return app()}me=credential.user.uid;view='dash';err='';startCloudListeners({uid:credential.user.uid,role:profile.role});$('app').innerHTML='<div class="lbox"><div class="card">Connecting to the shared Cloud4Green database…</div></div>'}catch(e){console.error(e);err=e.code==='auth/invalid-credential'?'Email or password is incorrect.':'Sign-in failed: '+(e.message||'Please check your connection.');app()}}
 async function logout(){cloudReady=false;cloudUnsubs.forEach(fn=>fn());cloudUnsubs=[];me=null;err='';try{await cloudAuth.signOut()}catch(e){}app()}
-async function addEmployee(){const name=$('in_n').value.trim(),email=$('in_e').value.trim().toLowerCase();if(!name||!email){err='Enter the employee’s name and email.';return app()}if(employees().length>=MAX){err='All '+MAX+' employee places are filled.';return app()}try{const token=await cloudAuth.currentUser.getIdToken(),response=await fetch('/api/create-employee',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify({name,email})}),result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||result.message||'Employee could not be created.');err='';app();if(result.resetLink)window.prompt('Copy and send this password setup link to the new employee:',result.resetLink);toast('Employee account created')}catch(e){err=e.message||'Could not create employee account.';app()}}
+async function addEmployee() {
+  if (employeeCreating) return;
+
+  const name = $('in_n')?.value.trim() || '';
+  const email = ($('in_e')?.value || '').trim().toLowerCase();
+
+  if (!name || !email) {
+    err = 'Enter the employee’s name and email.';
+    return app();
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    err = 'Enter a valid email address.';
+    return app();
+  }
+
+  if (!cloudAuth?.currentUser) {
+    err = 'Your manager session has expired. Please sign in again.';
+    return app();
+  }
+
+  if (!cloudReady || !cloudStore) {
+    err = 'Shared database is not connected. Please wait and try again.';
+    return app();
+  }
+
+  if (employees().some(u => (u.email || '').toLowerCase() === email)) {
+    err = 'An employee with this email already exists.';
+    return app();
+  }
+
+  if (employees().length >= MAX) {
+    err = 'All ' + MAX + ' employee places are filled.';
+    return app();
+  }
+
+  employeeCreating = true;
+  err = '';
+  app();
+
+  try {
+    const token = await cloudAuth.currentUser.getIdToken(true);
+    const response = await fetch('/api/create-employee', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token
+      },
+      body: JSON.stringify({ name, email })
+    });
+
+    const raw = await response.text();
+    let result = {};
+    try {
+      result = raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      throw new Error('The server returned an invalid response.');
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        result.error || result.message ||
+        'Employee creation failed. HTTP ' + response.status
+      );
+    }
+
+    // Reload employee records from the shared Firestore database.
+    const snapshot = await cloudStore.collection('users').get();
+    setCollectionSnapshot('users', snapshot);
+
+    employeeCreating = false;
+    err = '';
+    app();
+
+    if (result.resetLink) {
+      window.prompt(
+        'Copy and send this password setup link to the employee:',
+        result.resetLink
+      );
+    }
+
+    toast('Employee account created successfully');
+  } catch (e) {
+    console.error('Employee creation failed:', e);
+    employeeCreating = false;
+    err = e.message || 'Could not create employee account.';
+    app();
+  }
+}
+
 async function rmEmployee(id){
   if(rmId!==id){rmId=id;return app()}
   const u=usr(id);
