@@ -1,3 +1,4 @@
+
 import { initializeApp, cert, getApps } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
@@ -6,9 +7,13 @@ const MANAGER_UID = "8LTxuDl8S4gQ3uJNE9R0GQGRF1e2";
 
 function getAdmin() {
   if (!getApps().length) {
-    const serviceAccount = JSON.parse(
-      process.env.FIREBASE_SERVICE_ACCOUNT_JSON
-    );
+    const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+
+    if (!raw) {
+      throw new Error("Firebase service account environment variable is missing");
+    }
+
+    const serviceAccount = JSON.parse(raw);
 
     initializeApp({
       credential: cert(serviceAccount)
@@ -23,28 +28,24 @@ function getAdmin() {
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
-    return res.status(405).json({
-      error: "Method not allowed"
-    });
+    return res.status(405).json({ error: "Method not allowed" });
   }
+
+  let employeeUid = null;
 
   try {
     const { auth, db } = getAdmin();
 
-    const token = req.headers.authorization?.replace("Bearer ", "");
+    const token = req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
 
     if (!token) {
-      return res.status(401).json({
-        error: "Authentication required"
-      });
+      return res.status(401).json({ error: "Authentication required" });
     }
 
     const manager = await auth.verifyIdToken(token);
 
     if (manager.uid !== MANAGER_UID) {
-      return res.status(403).json({
-        error: "Manager access required"
-      });
+      return res.status(403).json({ error: "Manager access required" });
     }
 
     const { name, email } = req.body || {};
@@ -70,11 +71,15 @@ export default async function handler(req, res) {
       disabled: false
     });
 
+    employeeUid = employee.uid;
+
     await db.collection("users").doc(employee.uid).set({
       uid: employee.uid,
       name: cleanName,
       email: cleanEmail,
       role: "employee",
+      disabled: false,
+      status: "active",
       createdAt: new Date().toISOString(),
       createdBy: manager.uid
     });
@@ -97,8 +102,14 @@ export default async function handler(req, res) {
       });
     }
 
+    if (employeeUid) {
+      console.error(
+        "Employee account may already exist. Check Firebase Authentication and Firestore before retrying."
+      );
+    }
+
     return res.status(500).json({
-      error: "Unable to create employee account"
+      error: "Unable to create employee account. Check server logs."
     });
   }
 }
