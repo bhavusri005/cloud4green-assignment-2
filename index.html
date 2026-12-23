@@ -75,24 +75,7 @@ input,textarea{width:100%;background:var(--inp);border:1px solid var(--bd);borde
 </head>
 <body>
 <div id="app"></div>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script>
-const firebaseConfig = {
-  apiKey: "AIzaSyCgbQg3ACk1H0t6uCpWwh0LiZulWdm5o_w",
-  authDomain: "cloud4green-workforce.firebaseapp.com",
-  projectId: "cloud4green-workforce",
-  storageBucket: "cloud4green-workforce.firebasestorage.app",
-  messagingSenderId: "656082929254",
-  appId: "1:656082929254:web:6ecc2a1c00d78819e58fa7",
-  measurementId: "G-WMJ8TGXRND"
-};
-firebase.initializeApp(firebaseConfig);
-const auth = firebase.auth();
-const firestore = firebase.firestore();
-const MANAGER_UID = "8LTxuDl8S4gQ3uJNE9R0GQGRF1e2";
-
 const TARGET=20,MAX=50;
 const today=()=>new Date().toISOString().slice(0,10);
 const nowT=()=>new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
@@ -160,105 +143,23 @@ ${err?`<div class="err">${esc(err)}</div>`:""}
 ${role==="employee"?`<p class="sub" style="margin-top:14px;font-size:13px">Your manager creates your employee account. Ask them for your login details.</p>`:""}
 </div></div></div>`}
 function setRole(r){role=r;mode="login";err="";app()}
-async function syncEmployeesFromCloud(){
-  const current = auth.currentUser;
-  if (!current || current.uid !== MANAGER_UID) throw new Error("Manager authentication is required.");
-  const token = await current.getIdToken(true);
-  // Migrate employees previously saved only in this browser into Firebase once.
-  const localEmployees = db.users.filter(u => u.role === "employee");
-  const setupLinks = [];
-  for (const local of localEmployees) {
-    const response = await fetch("/api/create-employee", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({ name: local.name, email: local.email })
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "Could not migrate an existing employee.");
-    const oldId = local.id;
-    local.id = result.uid;
-    if (oldId !== result.uid) {
-      db.reports.forEach(r => { if (r.uid === oldId) r.uid = result.uid; });
-      db.att.forEach(a => { if (a.uid === oldId) a.uid = result.uid; });
-    }
-    if (result.resetLink) setupLinks.push(local.name + " (" + local.email + "): " + result.resetLink);
-  }
-  const response = await fetch("/api/create-employee", {
-    method: "GET",
-    headers: { Authorization: "Bearer " + token }
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "Could not load employees from Firebase.");
-  const manager = db.users.find(u => u.role === "manager") || {
-    id: "m", name: "Bhaskar Manoharan", email: "bhaskar@cloud4green.com", role: "manager"
-  };
-  db.users = [manager, ...(result.employees || []).map(u => ({
-    id: u.uid, name: u.name, email: u.email, role: "employee"
-  }))];
-  save();
-  if (setupLinks.length) window.alert("Existing employee accounts were moved to Firebase. Share these password setup links securely:\n\n" + setupLinks.join("\n\n"));
-}
-
-async function go(){
-  const e=$("e").value.trim().toLowerCase(), p=$("p")?$("p").value:"";
-  if(!e || !p){err="Enter your email and password.";return app()}
-  try {
-    const credential = await auth.signInWithEmailAndPassword(e,p);
-    const user = credential.user;
-    if(role === "manager"){
-      if(user.uid !== MANAGER_UID){await auth.signOut();err="This account does not have manager access.";return app()}
-      me = "m";
-      try { await syncEmployeesFromCloud(); }
-      catch (syncError) { console.error(syncError); toast("Signed in, but employee list could not be refreshed."); }
-    } else {
-      const snap = await firestore.collection("users").doc(user.uid).get();
-      if(!snap.exists || snap.data().role !== "employee"){
-        await auth.signOut(); err="Employee profile was not found. Ask your manager to create your account."; return app();
-      }
-      const data = snap.data();
-      const existing = db.users.find(u => u.id === user.uid);
-      const employee = { id:user.uid, name:data.name || user.displayName || e, email:data.email || e, role:"employee" };
-      if(existing) Object.assign(existing, employee); else db.users.push(employee);
-      me = user.uid; save();
-    }
-    view="dash";err="";app();
-  } catch(error) {
-    console.error("Firebase sign-in error:", error.code || error.message);
-    err = error.code === "auth/invalid-credential" || error.code === "auth/wrong-password" || error.code === "auth/user-not-found"
-      ? "Email or password is incorrect."
-      : "Sign-in failed. Please check your connection or ask the manager to verify the account.";
-    app();
-  }
-}
-async function logout(){try{await auth.signOut()}catch(e){console.error(e)}me=null;err="";app()}
-async function addEmployee(){
-  const n=$("in_n").value.trim(), e=$("in_e").value.trim().toLowerCase();
-  if(!n||!e){err="Enter the employee’s name and email.";return app()}
-  if(employees().length>=MAX){err="All "+MAX+" employee places are filled.";return app()}
-  try {
-    const manager = auth.currentUser;
-    if(!manager || manager.uid !== MANAGER_UID) throw new Error("Please sign in again with the manager account.");
-    const token = await manager.getIdToken(true);
-    const response = await fetch("/api/create-employee", {
-      method:"POST",
-      headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
-      body:JSON.stringify({name:n,email:e})
-    });
-    const result = await response.json().catch(()=>({}));
-    if(!response.ok) throw new Error(result.error || "Unable to create employee account.");
-    db.users.push({id:result.uid,name:n,email:e,role:"employee"});
-    save();
-    err="";
-    if(result.resetLink) window.prompt("Employee account created. Copy this password setup link and share it securely with the employee:",result.resetLink);
-    toast(n+" added successfully");
-    try { await syncEmployeesFromCloud(); } catch(syncError) { console.error(syncError); }
-    app();
-  } catch(error) {
-    console.error("Employee creation error:",error.message);
-    err=error.message || "Unable to create employee account.";
-    app();
-  }
-}
+function go(){
+const e=$("e").value.trim().toLowerCase(),p=$("p")?$("p").value:"";
+if(role==="employee"&&mode==="register"){
+const n=$("n").value.trim();
+if(!n||!e){err="Enter your name and email.";return app()}
+if(db.users.some(u=>u.email===e)){err="That email is already registered. Sign in instead.";return app()}
+if(employees().length>=MAX){err="All "+MAX+" employee places are taken. Ask your manager for help.";return app()}
+const u={id:"i"+Date.now(),name:n,email:e,pw:"Belcome@123",role:"employee"};db.users.push(u);log(n+" registered");save();me=u.id;view="dash";err="";return app()}
+const u=db.users.find(x=>x.email===e&&x.pw===p&&x.role===role);
+if(!u){err="Email or password is incorrect for the "+role+" portal.";return app()}
+me=u.id;view="dash";err="";app()}
+function logout(){me=null;err="";app()}
+function addEmployee(){const n=$("in_n").value.trim(),e=$("in_e").value.trim().toLowerCase();
+if(!n||!e){err="Enter the employee’s name and email.";return app()}
+if(db.users.some(u=>u.email===e)){err="That email already has an account.";return app()}
+if(employees().length>=MAX){err="All "+MAX+" employee places are filled.";return app()}
+db.users.push({id:"i"+Date.now(),name:n,email:e,pw:"Belcome@123",role:"employee"});log(n+" added by manager");save();err="";toast(n+" added");app()}
 function rmEmployee(id){if(rmId!==id){rmId=id;return app()}
 const u=usr(id);db.users=db.users.filter(x=>x.id!==id);db.reports=db.reports.filter(r=>r.uid!==id);db.att=db.att.filter(a=>a.uid!==id);rmId="";log(u.name+" removed");save();toast("Employee removed");app()}
 function nav(v){view=v;err="";rmId="";app()}
@@ -342,7 +243,7 @@ Please find my daily work report below...
 Tasks completed, learnings and blockers:"></textarea>
 <label for="f">Attachments</label><input id="f" type="file" multiple><p class="sub" style="font-size:13px;margin:4px 0 0">Attach up to 3 files, maximum 600 KB each.</p>
 ${err?`<div class="err">${esc(err)}</div>`:""}<div class="mail-actions"><button class="btn" onclick="sub()">➤ Submit report</button><span class="sub">Your report will be sent to the manager for review inside this portal.</span></div></div>`, 
-mine:()=>`<div class="card"><h2>My reports</h2>${tbl(["Task","Date","Hours","Status","Notes","Manager feedback"],R.slice().reverse().map(r=>`<tr><td>${esc(r.task)}${chips(r)}</td><td>${r.date}</td><td>${r.hours}h</td><td>${tag(r.status)}</td><td>${esc(r.notes)}</td><td>${esc(r.feedback)}</td></tr>`),"No reports yet.")}</div>`,
+mine:()=>`<div class="card"><h2>My reports</h2><p class="sub" style="font-size:13px">You can delete your own report while it is still pending review.</p>${tbl(["Task","Date","Hours","Status","Notes","Manager feedback","Action"],R.slice().reverse().map(r=>`<tr><td>${esc(r.task)}${chips(r)}</td><td>${r.date}</td><td>${r.hours}h</td><td>${tag(r.status)}</td><td>${esc(r.notes)}</td><td>${esc(r.feedback)}</td><td>${r.status==="pending"?`<button class="btn s r" onclick="deleteMyReport('${r.id}')">Delete</button>`:`<span class="sub">Locked after review</span>`}</td></tr>`),"No reports yet.")}</div>`,
 an:()=>{const d={};R.forEach(r=>d[r.date]=(d[r.date]||0)+r.hours);const ks=Object.keys(d).sort().slice(-7),mx=Math.max(1,...ks.map(k=>d[k]));
 return `<div class="grid"><div class="card"><h2>Hours by day</h2>${ks.length?ks.map(k=>`<div class="row"><span style="min-width:90px">${k}</span><div class="bar"><i style="width:${d[k]/mx*100}%"></i></div><span>${d[k]}h</span></div>`).join(""):`<div class="empty">No reports yet.</div>`}</div><div class="card"><h2>Report status</h2>${["approved","pending","rejected"].map(s=>`<div class="row"><span style="min-width:90px">${tag(s)}</span><div class="bar"><i style="width:${R.length?R.filter(r=>r.status===s).length/R.length*100:0}%"></i></div><span>${R.filter(r=>r.status===s).length}</span></div>`).join("")}<p class="sub">Days attended: ${db.att.filter(x=>x.uid===me).length}</p></div></div>`},
 att:()=>`<div class="card"><h2>Today</h2><p class="sub">${a?("Checked in at "+a.in+(a.out?", out at "+a.out:"")):"You have not checked in today."}</p>${!a?`<button class="btn" onclick="chk()">Check in</button>`:!a.out?`<button class="btn" onclick="chk()">Check out</button>`:`<span class="tag ok">Day complete</span>`}</div>
@@ -355,6 +256,18 @@ const files=await Promise.all(fs.map(rd));
 db.reports.push({id:"r"+Date.now(),uid:me,task:t,hours:h,date:d,notes:$("nt").value.trim(),recipient:$("to").value.trim(),cc:$("cc").value.trim(),subject:$("subject").value.trim(),status:"pending",files});
 if(!save()){db.reports.pop();err="Browser storage is full. Remove some attachments and try again.";return app()}
 log(usr(me).name+" submitted a report");save();err="";view="mine";toast("Report submitted");app()}
+function deleteMyReport(id){
+  if(!me || usr(me).role!=="employee"){toast("Only the report owner can delete this report.");return}
+  const r=db.reports.find(x=>x.id===id);
+  if(!r || r.uid!==me){toast("You can delete only your own reports.");return}
+  if(r.status!=="pending"){toast("This report can no longer be deleted because it has been reviewed.");return}
+  if(!confirm("Delete this submitted report? This cannot be undone."))return;
+  db.reports=db.reports.filter(x=>x.id!==id);
+  log(usr(me).name+" deleted a pending report");
+  if(!save()){toast("Could not save the deletion. Please try again.");return}
+  toast("Report deleted");app();
+}
+
 function chk(){const a=db.att.find(x=>x.uid===me&&x.date===today());
 if(!a){db.att.push({uid:me,date:today(),in:nowT(),out:""});log(usr(me).name+" checked in")}else{a.out=nowT();log(usr(me).name+" checked out")}
 save();app()}
