@@ -1863,8 +1863,12 @@ ${view === "profile" ? profileView() : m ? mgrView() : intView()}</main></div>`
 
                 } catch (e) {
                     console.error('Create employee failed:', e);
-                    err = e.message || 'Could not create employee account.';
-                   app();
+                    if (e instanceof TypeError && /fetch/i.test(e.message || '')) {
+                        err = 'Could not reach the employee API. Check the backend CORS settings and open this page through the approved website or localhost URL (not file://).';
+                    } else {
+                        err = e.message || 'Could not create employee account.';
+                    }
+                    app();
 
                 } finally {
                     employeeCreating = false;
@@ -1900,11 +1904,10 @@ ${view === "profile" ? profileView() : m ? mgrView() : intView()}</main></div>`
                             })
                         }   
                     );
-                    const result = await response.json().catch( () => ({}));
-                    if (!response.ok)
+                    const result = await response.json().catch(() => ({}));
+                    if (!response.ok || result.success !== true)
                         throw new Error(result.error || result.message || 'Employee could not be disabled.');
-                    employee.disabled = true;
-                    employee.status = 'disabled';
+                    // The Firestore users listener will receive the updated profile.
                     rmId = '';
                     err = '';
                     toast('Employee account disabled');
