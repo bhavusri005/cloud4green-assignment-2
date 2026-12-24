@@ -43,7 +43,7 @@ export default async function handler(req, res) {
   try {
     ({ auth, db } = getAdmin());
 
-    // Verify manager authentication
+    // 1. Verify manager token
     stage = "verifying manager token";
 
     const token = req.headers.authorization
@@ -65,53 +65,51 @@ export default async function handler(req, res) {
       });
     }
 
-    // Validate employee details
+    // 2. Validate request body
     stage = "validating employee details";
 
     let body = req.body || {};
 
     if (typeof body === "string") {
-      try {
-        body = JSON.parse(body);
-      } catch {
-        return res.status(400).json({
-          success: false,
-          error: "Invalid request body"
-        });
-      }
+      body = JSON.parse(body);
     }
 
-    const { name, email } = body;
+    const name = typeof body.name === "string"
+      ? body.name.trim()
+      : "";
 
-    if (
-      typeof name !== "string" ||
-      typeof email !== "string" ||
-      !name.trim() ||
-      !email.trim()
-    ) {
+    const email = typeof body.email === "string"
+      ? body.email.trim().toLowerCase()
+      : "";
+
+    if (!name || !email) {
       return res.status(400).json({
         success: false,
-        error: "Enter a valid employee name and email"
+        error: "Enter employee name and email"
       });
     }
 
-    const cleanName = name.trim();
-    const cleanEmail = email.trim().toLowerCase();
+    if (name.length > 100 || email.length > 254) {
+      return res.status(400).json({
+        success: false,
+        error: "Employee details are too long"
+      });
+    }
 
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-    if (!emailPattern.test(cleanEmail)) {
+    if (!emailPattern.test(email)) {
       return res.status(400).json({
         success: false,
         error: "Enter a valid email address"
       });
     }
 
-    // Check duplicate email
+    // 3. Check duplicate account
     stage = "checking existing employee";
 
     try {
-      await auth.getUserByEmail(cleanEmail);
+      await auth.getUserByEmail(email);
 
       return res.status(409).json({
         success: false,
@@ -123,25 +121,25 @@ export default async function handler(req, res) {
       }
     }
 
-    // Create Firebase Authentication account
+    // 4. Create Firebase Authentication account
     stage = "creating Firebase Auth account";
 
     const employee = await auth.createUser({
-      email: cleanEmail,
-      displayName: cleanName,
+      email,
+      displayName: name,
       emailVerified: false,
       disabled: false
     });
 
     employeeUid = employee.uid;
 
-    // Create Firestore employee profile
+    // 5. Create Firestore employee profile
     stage = "creating Firestore employee profile";
 
-    await db.collection("users").doc(employeeUid).set({
+    await db.collection("users").doc(employeeUid).create({
       uid: employeeUid,
-      name: cleanName,
-      email: cleanEmail,
+      name,
+      email,
       role: "employee",
       disabled: false,
       status: "active",
@@ -151,51 +149,41 @@ export default async function handler(req, res) {
 
     profileCreated = true;
 
-    // Generate password setup link
+    // 6. Generate password setup link
     stage = "generating password setup link";
 
     let resetLink = null;
     let warning = null;
 
     try {
-      resetLink = await auth.generatePasswordResetLink(cleanEmail);
-    } catch (linkError) {
+      resetLink = await auth.generatePasswordResetLink(email);
+    } catch (error) {
       console.error("PASSWORD LINK GENERATION FAILED:", {
-        code: linkError.code || "unknown"
+        code: error.code || "unknown"
       });
 
       warning =
-        "Employee account was created, but the password setup link could not be generated. Generate the link again before sharing login details.";
+        "Employee created successfully, but password setup link generation failed. Contact the manager to arrange password setup.";
     }
 
-    // Employee creation succeeded
     return res.status(201).json({
       success: true,
       uid: employeeUid,
-      name: cleanName,
-      email: cleanEmail,
+      name,
+      email,
       resetLink,
       warning,
-      message: warning
-        ? "Employee created successfully, but password setup link generation needs attention."
-        : "Employee account created successfully."
+      message: "Employee account created successfully"
     });
 
   } catch (error) {
     console.error("EMPLOYEE CREATION FAILED:", {
       stage,
       code: error.code || "unknown",
-      message: error.message || "No error message"
+      message: error.message || "Unknown error"
     });
 
-    if (error.code === "auth/email-already-exists") {
-      return res.status(409).json({
-        success: false,
-        error: "An account already exists for this email"
-      });
-    }
-
-    // Roll back if Firestore profile creation failed
+    // Roll back a partially created account
     if (employeeUid && !profileCreated && auth) {
       try {
         await auth.deleteUser(employeeUid);
