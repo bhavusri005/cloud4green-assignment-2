@@ -29,6 +29,7 @@ function getAdmin() {
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({
+      success: false,
       error: "Method not allowed"
     });
   }
@@ -42,6 +43,7 @@ export default async function handler(req, res) {
   try {
     ({ auth, db } = getAdmin());
 
+    // Verify manager authentication
     stage = "verifying manager token";
 
     const token = req.headers.authorization
@@ -49,6 +51,7 @@ export default async function handler(req, res) {
 
     if (!token) {
       return res.status(401).json({
+        success: false,
         error: "Authentication required"
       });
     }
@@ -57,13 +60,28 @@ export default async function handler(req, res) {
 
     if (manager.uid !== MANAGER_UID) {
       return res.status(403).json({
+        success: false,
         error: "Manager access required"
       });
     }
 
+    // Validate employee details
     stage = "validating employee details";
 
-    const { name, email } = req.body || {};
+    let body = req.body || {};
+
+    if (typeof body === "string") {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid request body"
+        });
+      }
+    }
+
+    const { name, email } = body;
 
     if (
       typeof name !== "string" ||
@@ -72,6 +90,7 @@ export default async function handler(req, res) {
       !email.trim()
     ) {
       return res.status(400).json({
+        success: false,
         error: "Enter a valid employee name and email"
       });
     }
@@ -79,12 +98,23 @@ export default async function handler(req, res) {
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
 
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!emailPattern.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: "Enter a valid email address"
+      });
+    }
+
+    // Check duplicate email
     stage = "checking existing employee";
 
     try {
       await auth.getUserByEmail(cleanEmail);
 
       return res.status(409).json({
+        success: false,
         error: "An account already exists for this email"
       });
     } catch (error) {
@@ -93,6 +123,7 @@ export default async function handler(req, res) {
       }
     }
 
+    // Create Firebase Authentication account
     stage = "creating Firebase Auth account";
 
     const employee = await auth.createUser({
@@ -104,6 +135,7 @@ export default async function handler(req, res) {
 
     employeeUid = employee.uid;
 
+    // Create Firestore employee profile
     stage = "creating Firestore employee profile";
 
     await db.collection("users").doc(employeeUid).set({
@@ -119,15 +151,34 @@ export default async function handler(req, res) {
 
     profileCreated = true;
 
+    // Generate password setup link
     stage = "generating password setup link";
 
-    const resetLink = await auth.generatePasswordResetLink(cleanEmail);
+    let resetLink = null;
+    let warning = null;
 
+    try {
+      resetLink = await auth.generatePasswordResetLink(cleanEmail);
+    } catch (linkError) {
+      console.error("PASSWORD LINK GENERATION FAILED:", {
+        code: linkError.code || "unknown"
+      });
+
+      warning =
+        "Employee account was created, but the password setup link could not be generated. Generate the link again before sharing login details.";
+    }
+
+    // Employee creation succeeded
     return res.status(201).json({
       success: true,
       uid: employeeUid,
+      name: cleanName,
+      email: cleanEmail,
       resetLink,
-      message: "Employee account created successfully"
+      warning,
+      message: warning
+        ? "Employee created successfully, but password setup link generation needs attention."
+        : "Employee account created successfully."
     });
 
   } catch (error) {
@@ -139,12 +190,12 @@ export default async function handler(req, res) {
 
     if (error.code === "auth/email-already-exists") {
       return res.status(409).json({
+        success: false,
         error: "An account already exists for this email"
       });
     }
 
-    // Roll back a newly created account if profile creation failed.
-    // Do not delete an account if its Firestore profile was created.
+    // Roll back if Firestore profile creation failed
     if (employeeUid && !profileCreated && auth) {
       try {
         await auth.deleteUser(employeeUid);
@@ -156,6 +207,7 @@ export default async function handler(req, res) {
     }
 
     return res.status(500).json({
+      success: false,
       error: "Employee creation failed",
       stage,
       code: error.code || "unknown"
