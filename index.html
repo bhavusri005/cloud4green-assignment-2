@@ -1793,60 +1793,83 @@ ${view === "profile" ? profileView() : m ? mgrView() : intView()}</main></div>`
                 } catch (e) {}
                 app()
             }
+            const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            let employeeCreating = false;
             async function addEmployee() {
-                const name = $('in_n')?.value.trim() || ''
-                  , email = $('in_e')?.value.trim().toLowerCase() || '';
+                if (employeeCreating) return;
+
+                const nameInput = $('in_n');
+                const emailInput = $('in_e');
+
+                const name = (nameInput?.value || '').trim();
+                const email = (emailInput?.value || '').trim().toLowerCase();
+                
                 if (!name || !email) {
                     err = 'Enter the employee’s name and email.';
                     return app();
                 }
-                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+
+                if (!emailPattern.test(email)) {
+                    console.log('Email entered:', JSON.stringify(email));
                     err = 'Enter a valid employee email address.';
-                    return app()
+                    return app();
                 }
+
                 if (!cloudReady || !cloudAuth?.currentUser) {
                     err = 'Database is not connected. Please wait and try again.';
-                    return app()
+                    return app();
                 }
+
                 if (employees().length >= MAX) {
                     err = 'All ' + MAX + ' employee places are filled.';
-                    return app()
+                    return app();
                 }
+
+                employeeCreating = true;
+
                 try {
                     const token = await cloudAuth.currentUser.getIdToken();
-                    const response = await fetch('/api/create-employee', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': 'Bearer ' + token
-                        },
-                        body: JSON.stringify({
-                            name,
-                            email
-                        })
-                    });
-                    const result = await response.json().catch( () => ({}));
 
-                    console.log('EMPLOYEE API STATUS:', response.status);
-                    console.log('EMPLOYEE API RESPONSE:', JSON.stringify(result, null, 2));
+                    const response = await fetch(
+                        'https://cloud4green-workforce.vercel.app/api/create-employee',
+                        {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': `Bearer ${token}`
+                            },
+                            body: JSON.stringify({ 
+                                name:name,
+                                email:email 
+                            })
+                        }
+                    );
 
-                    if (!response.ok || result.success === false){
+                    const result = await response.json().catch(() => ({}));
+
+
+                    if (!response.ok || result.success !== true) {
                         throw new Error(
-                      (result.error || result.message || 'Employee could not be created.') +
-                      (result.stage ? ' | Stage: ' + result.stage : '') +
-                      (result.code ? ' | Code: ' + result.code : '')
-                       
-                      );
-                  }
+                            result.error ||
+                            result.message ||
+                            'Employee creation failed.'
+                        );
+                    }
+
                     err = '';
                     toast('Employee account created');
-                    app();
+                     app();
+                    
+
                 } catch (e) {
                     console.error('Create employee failed:', e);
                     err = e.message || 'Could not create employee account.';
-                    app();
+                   app();
+
+                } finally {
+                    employeeCreating = false;
                 }
-            }
+            }          
             async function rmEmployee(id) {
                 if (rmId !== id) {
                     rmId = id;
@@ -1863,16 +1886,20 @@ ${view === "profile" ? profileView() : m ? mgrView() : intView()}</main></div>`
                 }
                 try {
                     const token = await cloudAuth.currentUser.getIdToken();
-                    const response = await fetch('/api/disable-employee', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': 'Bearer ' + token
-                        },
-                        body: JSON.stringify({
-                            uid: String(id)
-                        })
-                    });
+                    const response = await fetch(
+                        'https://cloud4green-workforce.vercel.app/api/remove-employee', 
+                        {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': `Bearer ${token}`
+                            },
+                            body: JSON.stringify({
+                                uid: String(id)
+                       
+                            })
+                        }   
+                    );
                     const result = await response.json().catch( () => ({}));
                     if (!response.ok)
                         throw new Error(result.error || result.message || 'Employee could not be disabled.');
