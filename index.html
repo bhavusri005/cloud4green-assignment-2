@@ -1828,7 +1828,7 @@ ${view === "profile" ? profileView() : m ? mgrView() : intView()}</main></div>`
                     const result = await response.json().catch( () => ({}));
 
                     console.log('EMPLOYEE API STATUS:', response.status);
-                    console.log('EMPLOYEE API RESPONSE:', result);
+                    console.log('EMPLOYEE API RESPONSE:', JSON.stringify(result, null, 2));
 
                     if (!response.ok || result.success === false){
                         throw new Error(
@@ -1836,14 +1836,15 @@ ${view === "profile" ? profileView() : m ? mgrView() : intView()}</main></div>`
                       (result.stage ? ' | Stage: ' + result.stage : '') +
                       (result.code ? ' | Code: ' + result.code : '')
                        
-                        );
+                      );
                   }
                     err = '';
                     toast('Employee account created');
+                    app();
                 } catch (e) {
                     console.error('Create employee failed:', e);
                     err = e.message || 'Could not create employee account.';
-                    app()
+                    app();
                 }
             }
             async function rmEmployee(id) {
