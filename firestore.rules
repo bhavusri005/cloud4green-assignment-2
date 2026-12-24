@@ -1,18 +1,33 @@
-
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // AUTHENTICATION
     function signedIn() {
       return request.auth != null;
     }
 
+    // MANAGER ACCESS
     function manager() {
       return signedIn() &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "manager";
+        exists(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ) &&
+        get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role == "manager" &&
+        (
+          !("disabled" in get(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          ).data) ||
+          get(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          ).data.disabled != true
+        );
     }
 
+    // USER OWNERSHIP
     function owns(uid) {
       return signedIn() && request.auth.uid == uid;
     }
@@ -25,16 +40,29 @@ service cloud.firestore {
       allow create, delete: if manager();
 
       allow update: if manager() ||
-        (owns(uid) &&
-         request.resource.data.role == resource.data.role &&
-         request.resource.data.email == resource.data.email &&
-         request.resource.data.uid == resource.data.uid);
+        (
+          owns(uid) &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.email == resource.data.email &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly([
+              'name',
+              'phone',
+              'photoURL',
+              'updatedAt'
+            ])
+        );
     }
 
     // EMPLOYEE REPORTS
     match /reports/{reportId} {
       allow read: if manager() ||
-        (signedIn() && resource.data.uid == request.auth.uid);
+        (
+          signedIn() &&
+          resource.data.uid == request.auth.uid
+        );
 
       allow create: if signedIn() &&
         request.resource.data.uid == request.auth.uid &&
@@ -43,36 +71,42 @@ service cloud.firestore {
       allow update: if manager();
 
       allow delete: if manager() ||
-        (signedIn() && resource.data.uid == request.auth.uid);
+        (
+          signedIn() &&
+          resource.data.uid == request.auth.uid
+        );
     }
 
     // ATTENDANCE
     match /attendance/{recordId} {
       allow read: if manager() ||
-        (signedIn() && resource.data.uid == request.auth.uid);
+        (
+          signedIn() &&
+          resource.data.uid == request.auth.uid
+        );
 
       allow create: if manager() ||
-        (signedIn() && request.resource.data.uid == request.auth.uid);
+        (
+          signedIn() &&
+          request.resource.data.uid == request.auth.uid
+        );
 
-      allow update: if manager() ||
-        (signedIn() &&
-         resource.data.uid == request.auth.uid &&
-         request.resource.data.uid == resource.data.uid);
-
-      allow delete: if manager() ||
-        (signedIn() && resource.data.uid == request.auth.uid);
+      allow update: if manager();
+      allow delete: if manager();
     }
 
     // EMPLOYEE ACTIVITY
     match /activity/{activityId} {
       allow read: if manager() ||
-        (signedIn() && resource.data.uid == request.auth.uid);
+        (
+          signedIn() &&
+          resource.data.uid == request.auth.uid
+        );
 
       allow create: if signedIn() &&
         request.resource.data.uid == request.auth.uid;
 
-      allow update, delete: if manager() ||
-        (signedIn() && resource.data.uid == request.auth.uid);
+      allow update, delete: if manager();
     }
 
     // EVENTS
@@ -89,16 +123,29 @@ service cloud.firestore {
 
     // NOTIFICATIONS
     match /notifications/{notificationId} {
-      allow read: if signedIn();
+      allow read: if manager() ||
+        (
+          signedIn() &&
+          resource.data.uid == request.auth.uid
+        );
 
       allow create: if manager() ||
-        (signedIn() && request.resource.data.uid == request.auth.uid);
+        (
+          signedIn() &&
+          request.resource.data.uid == request.auth.uid
+        );
 
       allow update: if manager() ||
-        (signedIn() && resource.data.uid == request.auth.uid);
+        (
+          signedIn() &&
+          resource.data.uid == request.auth.uid &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.diff(resource.data)
+            .affectedKeys()
+            .hasOnly(['read', 'readAt'])
+        );
 
-      allow delete: if manager() ||
-        (signedIn() && resource.data.uid == request.auth.uid);
+      allow delete: if manager();
     }
   }
 }
