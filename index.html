@@ -1798,7 +1798,7 @@ ${view === "profile" ? profileView() : m ? mgrView() : intView()}</main></div>`
                   , email = $('in_e')?.value.trim().toLowerCase() || '';
                 if (!name || !email) {
                     err = 'Enter the employee’s name and email.';
-                    return app()
+                    return app();
                 }
                 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
                     err = 'Enter a valid employee email address.';
@@ -1826,8 +1826,18 @@ ${view === "profile" ? profileView() : m ? mgrView() : intView()}</main></div>`
                         })
                     });
                     const result = await response.json().catch( () => ({}));
-                    if (!response.ok || result.success === false)
-                        throw new Error(result.error || result.message || 'Employee could not be created.');
+
+                    console.log('EMPLOYEE API STATUS:', response.status);
+                    console.log('EMPLOYEE API RESPONSE:', result);
+
+                    if (!response.ok || result.success === false){
+                        throw new Error(
+                      (result.error || result.message || 'Employee could not be created.') +
+                      (result.stage ? ' | Stage: ' + result.stage : '') +
+                      (result.code ? ' | Code: ' + result.code : '')
+                       
+                        );
+                  }
                     err = '';
                     toast('Employee account created');
                 } catch (e) {
